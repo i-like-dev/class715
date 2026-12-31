@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>班級網頁</title><link rel="stylesheet" href="style.css"></head><body class="home">
+<div id="msg" role="status"></div>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<aside class="side">
+  <div class="brand"><span class="badge" id="badge">715</span><div><b id="school">中正國中</b><small id="cls">715 班</small></div></div>
+  <nav class="tabs">
+    <a href="#today"><i>📒</i>聯絡簿</a><a href="#timetable"><i>🕘</i>課表</a><a href="#calendar"><i>📅</i>行事曆</a><a href="#honor"><i>🏆</i>榮譽榜</a>
+  </nav>
+</aside>
+<main>
+  <header class="top"><h1 id="pageTitle">聯絡簿</h1><p id="hello"></p></header>
+
+  <div class="view" id="v-today">
+    <div class="datebar">
+      <button class="ghost" id="prev" aria-label="上一週">‹</button><div id="week"></div><button class="ghost" id="next" aria-label="下一週">›</button>
+    </div>
+    <div class="row tools"><button class="ghost" id="now">回到今天</button><input type="date" id="date" aria-label="選擇日期"><select id="history" aria-label="往日紀錄"></select></div>
+    <div class="cols">
+      <div><div id="day"><p class="empty">載入中…</p></div>
+        <section><h2>📊 成績組距</h2><div id="scoreList" class="scroll"></div></section></div>
+      <div>
+        <section><h2>公告</h2><div id="ann"></div></section>
+        <section><h2 id="lessonTitle">今天的課</h2><div id="lessons"></div></section>
+        <section><h2>近期行程</h2><div id="soon"></div></section>
+      </div>
+    </div>
+  </div>
+  <div class="view" id="v-timetable"><section class="scroll" id="tt"></section></div>
+  <div class="view" id="v-calendar"><div class="cols">
+    <section><div class="row monthbar"><button class="ghost" id="mPrev" aria-label="上個月">‹</button><h2 id="month"></h2><button class="ghost" id="mNext" aria-label="下個月">›</button></div><div id="cal" class="cal"></div></section>
+    <section><h2>本月行程</h2><div id="events"></div></section>
+  </div></div>
+  <div class="view" id="v-honor"><div id="honorList" class="grid"></div></div>
+</main>
+<script>
+let data, date=today(), month=date.slice(0,7);
+const ICON={homework:'✏️',tests:'📝',items:'🎒'};
+const empty=t=>el('p',{class:'empty'},t);
+const fill=(sel,list,none)=>$(sel).replaceChildren(...(list.length?list:[empty(none)]));
+const utc=d=>new Date(d+'T00:00:00Z');
+const addDays=(d,n)=>{const x=utc(d);x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+const dow=d=>utc(d).getUTCDay();
+const md=d=>Number(d.slice(5,7))+'/'+Number(d.slice(8));
+const newest=(a,b)=>b.date.localeCompare(a.date);
+
+async function load(){
+  $('#date').value=date; renderWeek(); $('#day').replaceChildren(empty('載入中…')); $('#scoreList').replaceChildren();
+  const asked=date, d=await api('getData',asked); if(asked!==date)return;
+  data=d; render();
+}
+function go(d){date=d;load()}
+function renderWeek(){
+  const mon=addDays(date,-((dow(date)+6)%7));
+  $('#week').replaceChildren(...[...Array(7)].map((_,i)=>{const d=addDays(mon,i);
+    return el('button',{type:'button',class:'daybtn'+(d===date?' on':'')+(d===today()?' now':'')+(data&&data.dates.includes(d)?' has':''),'aria-label':d,onclick:()=>go(d)},el('small',null,WEEK[dow(d)]),el('b',null,String(Number(d.slice(8)))))}));
+}
+function render(){
+  const s=data.settings; $('#school').textContent=s.school; $('#cls').textContent=s.className+' 班'; $('#badge').textContent=s.className; document.title=s.school+' '+s.className+' 班';
+  renderWeek();
+  $('#history').replaceChildren(el('option',{value:''},'往日紀錄'),...data.dates.map(d=>el('option',{value:d},d)));
+
+  $('#day').replaceChildren(...CATS.map(([k,name])=>{const list=data.day[k]||[];
+    return el('section',{class:'cat '+k},el('h2',null,el('i',null,ICON[k]),name,el('span',{class:'count'},String(list.length))),
+      list.length?el('ol',null,list.map(x=>el('li',null,el('span',{class:'no'},x.no||'•'),el('span',{class:'what'},x.text),x.period?el('span',{class:'tag'},x.period==='早'?'早自習':'第'+x.period+'節'):null))):empty('沒有項目'))}));
+
+  const ann=[...data.announcements].sort((a,b)=>(b.pinned-a.pinned)||newest(a,b));
+  fill('#ann',ann.map(a=>el('article',{class:a.pinned?'pinned':''},el('h3',null,a.title),a.text?el('p',null,a.text):null,el('small',null,(a.pinned?'置頂 · ':'')+a.date))),'目前沒有公告');
+
+  const wd=dow(date);
+  $('#lessonTitle').textContent=(date===today()?'今天':md(date))+'的課';
+  const lessons=wd>=1&&wd<=5?[...Array(8)].map((_,p)=>({p:p+1,n:(data.timetable[p]||[])[wd-1]})).filter(x=>x.n):[];
+  fill('#lessons',lessons.length?[el('div',{class:'chips'},lessons.map(x=>el('span',{class:'chip'},el('small',null,String(x.p)),x.n)))]:[],wd>=1&&wd<=5?'還沒有設定課表':'假日沒有課');
+
+  const soon=data.calendar.filter(e=>e.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,4);
+  fill('#soon',soon.map(eventRow),'目前沒有行程');
+
+  const now=dow(today());
+  $('#tt').replaceChildren(el('table',null,el('tr',null,el('th',null,'節'),[1,2,3,4,5].map(d=>el('th',now===d?{class:'today'}:null,'週'+WEEK[d]))),[...Array(8)].map((_,p)=>el('tr',null,el('th',null,String(p+1)),[0,1,2,3,4].map(d=>el('td',now===d+1?{class:'today'}:null,(data.timetable[p]||[])[d]||''))))));
+
+  const sc=data.day.scores||[];
+  fill('#scoreList',sc.length?[el('table',{class:'score'},el('tr',null,['項目',...BANDS].map(x=>el('th',null,x))),sc.map(r=>el('tr',null,el('th',null,r.name),BANDS.map((_,i)=>el('td',null,r.counts[i]||'')))))]:[],'這天沒有組距資料');
+  fill('#honorList',[...data.honor].sort(newest).map(h=>el('section',{class:'award'},el('i',null,'🏆'),el('h2',null,h.title),el('p',null,h.text||''),el('small',{class:'muted'},h.date))),'目前沒有榮譽紀錄');
+  renderCal();
+}
+const eventRow=e=>el('div',{class:'event'},el('span',{class:'when'},el('b',null,String(Number(e.date.slice(8)))),el('small',null,Number(e.date.slice(5,7))+'月')),el('span',null,e.title));
+function renderCal(){
+  const [y,m]=month.split('-').map(Number), first=dow(month+'-01'), days=new Date(Date.UTC(y,m,0)).getUTCDate();
+  $('#month').textContent=y+' 年 '+m+' 月';
+  const ev=data.calendar.filter(e=>e.date.startsWith(month)).sort((a,b)=>a.date.localeCompare(b.date));
+  const cells=WEEK.map(w=>el('div',{class:'head'},w));
+  for(let i=0;i<first;i++)cells.push(el('div'));
+  for(let d=1;d<=days;d++){const k=month+'-'+String(d).padStart(2,'0'),mine=ev.filter(e=>e.date===k);
+    cells.push(el('div',{class:(k===today()?'today ':'')+(mine.length?'has':'')},el('b',null,String(d)),mine.map(e=>el('span',null,e.title))))}
+  $('#cal').replaceChildren(...cells);
+  fill('#events',ev.map(eventRow),'這個月沒有行程');
+}
+function route(){
+  const links=[...document.querySelectorAll('.tabs a')];
+  const cur=links.find(a=>a.hash===location.hash)||links[0];
+  links.forEach(a=>a.classList.toggle('on',a===cur));
+  document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='v-'+cur.hash.slice(1));
+  $('#pageTitle').textContent=cur.lastChild.textContent; scrollTo(0,0);
+}
+const shiftM=n=>{const [y,m]=month.split('-').map(Number);month=new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7);if(data)renderCal()};
+$('#prev').onclick=()=>go(addDays(date,-7));$('#next').onclick=()=>go(addDays(date,7));$('#now').onclick=()=>go(today());
+$('#date').onchange=$('#history').onchange=e=>{if(e.target.value)go(e.target.value)};
+$('#mPrev').onclick=()=>shiftM(-1);$('#mNext').onclick=()=>shiftM(1);
+$('#hello').textContent=today().replaceAll('-','/')+'　星期'+WEEK[dow(today())];
+addEventListener('hashchange',route); route(); load();
+</script></body></html>
