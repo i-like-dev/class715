@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>班網管理後台</title><link rel="stylesheet" href="../style.css"></head><body class="admin">
+<div id="msg" role="status"></div>
+<script src="../config.js"></script>
+<script src="../common.js"></script>
+<header><h1>管理後台</h1><div class="row"><a id="homeLink" href="../">回班級首頁</a><button id="out" hidden>登出</button></div></header>
+<main><div id="app">載入中…</div></main>
+<script>
+let token='', data, date=today(), tab='day';
+const input=(value,attrs)=>{const n=el('input',attrs||{});n.value=value||'';return n};
+const btn=(text,fn,cls)=>el('button',{type:'button',class:cls||'',onclick:fn},text);
+async function busy(e,fn){const b=e.target;b.disabled=true;try{await fn()}catch(x){if(/過期/.test(x.message)){token='';showLogin(false)}}finally{b.disabled=false}}
+
+async function showLogin(first){
+  $('#out').hidden=true;
+  const email=input('',{type:'email',placeholder:'帳號',autocomplete:'username',class:'grow'});
+  const pw=input('',{type:'password',placeholder:first?'設定密碼（至少 8 字元）':'密碼',class:'grow'});
+  const pw2=first?input('',{type:'password',placeholder:'再輸入一次密碼',class:'grow'}):null;
+  const go=el('button',{type:'submit'},first?'設定密碼並登入':'登入');
+  const form=el('form',{onsubmit:async ev=>{ev.preventDefault();if(first&&pw.value!==pw2.value)return toast('兩次密碼不一樣');go.disabled=true;
+    try{token=await api(first?'setupPassword':'login',email.value,pw.value);await open_()}catch(e){go.disabled=false}}},
+    el('div',{class:'row'},email),el('div',{class:'row'},pw),first?el('div',{class:'row'},pw2):null,go);
+  $('#app').replaceChildren(el('section',null,el('h2',null,first?'第一次登入：設定密碼':'登入'),first?el('p',{class:'muted'},'請設定本網站專用的新密碼，不要使用學校信箱的密碼。'):null,form));
+}
+async function open_(){data=await api('getData',date);$('#out').hidden=false;draw()}
+$('#out').onclick=async()=>{await api('logout',token);token='';showLogin(false)};
+
+function draw(){
+  const tabs=[['day','聯絡簿與組距'],['announcements','公告'],['honor','榮譽榜'],['calendar','行事曆'],['timetable','課表'],['settings','班級與密碼']];
+  const body=el('div');
+  $('#app').replaceChildren(el('nav',null,tabs.map(([k,n])=>btn(n,()=>{tab=k;draw()},tab===k?'on':''))),body);
+  if(tab==='day')dayEditor(body);else if(tab==='timetable')ttEditor(body);else if(tab==='settings')settingsEditor(body);else listEditor(body,tab);
+}
+const saveBtn=(fn)=>el('button',{type:'button',onclick:e=>busy(e,async()=>{await fn();toast('已儲存')})},'儲存');
+
+function dayEditor(body){
+  const rows={}, pick=input(date,{type:'date'});
+  pick.onchange=async()=>{if(!pick.value)return;date=pick.value;data=await api('getData',date);draw()};
+  body.append(el('section',null,el('div',{class:'row'},'日期',pick,el('span',{class:'muted'},'可選往日來修改'))));
+  CATS.forEach(([key,name])=>{
+    const list=el('div');rows[key]=list;
+    const add=x=>{
+      const nums=[...list.querySelectorAll('.no')].map(n=>parseInt(n.value)||0);
+      const no=input(x?x.no:String(Math.max(0,...nums)+1),{class:'no',style:'width:60px','aria-label':'編號'});
+      const text=input(x&&x.text,{class:'grow text',placeholder:name+'內容'});
+      let period=null;
+      if(key==='tests'){period=el('select',{class:'period','aria-label':'考試節次'},['','早','1','2','3','4','5','6','7','8'].map(v=>el('option',{value:v},v===''?'節次（選填）':v==='早'?'早自習':'第'+v+'節')));period.value=x&&x.period||''}
+      const row=el('div',{class:'row item'},no,text,period,btn('刪除',()=>row.remove(),'del'));list.append(row);
+    };
+    (data.day[key]||[]).forEach(add);
+    body.append(el('section',null,el('h2',null,name),list,btn('＋ 新增',()=>add(),'ghost')));
+  });
+  const tbody=el('tbody');
+  const addScore=r=>{const tr=el('tr',null,el('td',null,input(r&&r.name,{style:'min-width:110px','aria-label':'項目'})),BANDS.map((b,i)=>el('td',null,input(r&&r.counts[i],{inputmode:'numeric','aria-label':b}))));tr.append(el('td',null,btn('刪',()=>tr.remove(),'del')));tbody.append(tr)};
+  (data.day.scores||[]).forEach(addScore);
+  body.append(el('section',null,el('h2',null,'成績組距（填人數）'),el('div',{class:'scroll'},el('table',null,el('thead',null,el('tr',null,['項目',...BANDS,''].map(h=>el('th',null,h)))),tbody)),btn('＋ 新增項目',()=>addScore(),'ghost')));
+  body.append(saveBtn(async()=>{
+    const day={};
+    CATS.forEach(([key])=>day[key]=[...rows[key].children].map(r=>({no:r.querySelector('.no').value.trim(),text:r.querySelector('.text').value.trim(),period:r.querySelector('.period')?.value||''})).filter(x=>x.text));
+    day.scores=[...tbody.children].map(tr=>{const v=[...tr.querySelectorAll('input')].map(i=>i.value.trim());return{name:v[0],counts:v.slice(1)}}).filter(x=>x.name);
+    await api('saveDay',token,date,day);data.day=day;
+  }));
+}
+function listEditor(body,key){
+  const name={announcements:'公告',honor:'榮譽榜',calendar:'行事曆'}[key], list=el('div');
+  const add=(x,top)=>{
+    const d=input(x?x.date:today(),{type:'date',class:'d'});
+    const t=input(x&&x.title,{class:'grow t',placeholder:key==='honor'?'獎項，例如：整潔比賽第一名':'標題'});
+    const txt=key==='calendar'?null:el('textarea',{class:'x',style:'width:100%',rows:'2',placeholder:key==='honor'?'得獎者或說明':'內容'});
+    if(txt)txt.value=x&&x.text||'';
+    let pin=null;if(key==='announcements'){pin=el('input',{type:'checkbox',class:'p'});pin.checked=!!(x&&x.pinned)}
+    const box=el('div',{style:'border-bottom:1px solid var(--line);padding:8px 0'},el('div',{class:'row'},d,t,pin?el('label',null,pin,' 置頂'):null,btn('刪除',()=>box.remove(),'del')),txt);
+    top?list.prepend(box):list.append(box);
+  };
+  data[key].forEach(x=>add(x));
+  body.append(el('section',null,el('h2',null,name),btn('＋ 新增',()=>add(null,true),'ghost'),list,el('p',{class:'muted'},'新增或刪除後要按「儲存」才會生效。'),saveBtn(async()=>{
+    const v=[...list.children].map(b=>({date:b.querySelector('.d').value||today(),title:b.querySelector('.t').value.trim(),text:b.querySelector('.x')?.value.trim()||'',pinned:!!b.querySelector('.p')?.checked})).filter(x=>x.title);
+    await api('saveSection',token,key,v);data[key]=v;
+  })));
+}
+function ttEditor(body){
+  const grid=[...Array(8)].map((_,p)=>[0,1,2,3,4].map(d=>input((data.timetable[p]||[])[d],{'aria-label':'星期'+WEEK[d+1]+'第'+(p+1)+'節'})));
+  body.append(el('section',null,el('h2',null,'課表'),el('div',{class:'scroll'},el('table',null,el('tr',null,el('th',null,'節次'),[1,2,3,4,5].map(d=>el('th',null,'星期'+WEEK[d]))),grid.map((r,p)=>el('tr',null,el('th',null,String(p+1)),r.map(i=>el('td',null,i)))))),el('p'),saveBtn(async()=>{const v=grid.map(r=>r.map(i=>i.value.trim()));await api('saveSection',token,'timetable',v);data.timetable=v})));
+}
+function settingsEditor(body){
+  const school=input(data.settings.school),cls=input(data.settings.className);
+  body.append(el('section',null,el('h2',null,'班級設定'),el('div',{class:'row'},'學校',school),el('div',{class:'row'},'班級',cls),saveBtn(async()=>{const v={school:school.value.trim(),className:cls.value.trim()};await api('saveSection',token,'settings',v);data.settings=v})));
+  const a=input('',{type:'password',placeholder:'目前密碼'}),b=input('',{type:'password',placeholder:'新密碼（至少 8 字元）'});
+  body.append(el('section',null,el('h2',null,'變更密碼'),el('div',{class:'row'},a,b),saveBtn(async()=>{await api('changePassword',token,a.value,b.value);a.value=b.value=''})));
+}
+api('hasPassword').then(h=>showLogin(!h));
+</script></body></html>
