@@ -4,10 +4,9 @@
 <script src="config.js"></script>
 <script src="common.js"></script>
 <aside class="side">
-  <div class="brand"><span class="badge" id="badge">715</span><div><b id="school">中正國中</b><small id="cls">715</small></div></div>
-  <nav class="tabs">
-    <a href="#today"><i>📒</i>聯絡簿</a><a href="#timetable"><i>🕘</i>課表</a><a href="#calendar"><i>📅</i>行事曆</a><a href="#honor"><i>🏆</i>榮譽榜</a>
-  </nav>
+  <div class="brand"><span class="badge" id="badge">715</span><div><b id="school">中正國中</b><small id="cls">715 班</small></div></div>
+  <nav class="tabs"><a href="#today"><i>📒</i><span class="label">聯絡簿</span></a><a href="#news"><i>📣</i><span class="label">公告</span><em class=num id=unread hidden></em></a><a href="#timetable"><i>🕘</i><span class="label">課表</span></a><a href="#calendar"><i>📅</i><span class="label">行事曆</span></a><a href="#honor"><i>🏆</i><span class="label">榮譽榜</span></a></nav>
+  <button type="button" class="theme" id="theme">🌓<span> 深色模式</span></button>
 </aside>
 <main>
   <header class="top"><h1 id="pageTitle">聯絡簿</h1><p id="hello"></p></header>
@@ -16,12 +15,12 @@
     <div class="datebar">
       <button class="ghost" id="prev" aria-label="上一週">‹</button><div id="week"></div><button class="ghost" id="next" aria-label="下一週">›</button>
     </div>
-    <div class="row tools"><button class="ghost" id="now">回到今天</button><input type="date" id="date" aria-label="選擇日期"><select id="history" aria-label="往日紀錄"></select></div>
+    <div class="row tools"><button class="ghost" id="now">回到今天</button><input type="date" id="date" aria-label="選擇日期"><button class="ghost" id="copy">📋 複製</button><button class="ghost" id="print">🖨️ 列印</button><select id="history" aria-label="往日紀錄"></select></div>
     <div class="cols">
-      <div><div id="day"><p class="empty">載入中…</p></div>
-        <section><h2>📊 成績組距</h2><div id="scoreList" class="scroll"></div></section></div>
+      <div><p id="updated" class="muted" hidden></p><div id="day"><p class="empty">載入中…</p></div>
+        <section><h2>成績組距</h2><div id="scoreList" class="scroll"></div></section></div>
       <div>
-        <section><h2>公告</h2><div id="ann"></div></section>
+        <section><div class="head"><h2>公告</h2><a href="#news">看全部 ›</a></div><div id="ann"></div></section>
         <section><h2 id="lessonTitle">今天的課</h2><div id="lessons"></div></section>
         <section><h2>近期行程</h2><div id="soon"></div></section>
       </div>
@@ -32,6 +31,14 @@
     <section><div class="row monthbar"><button class="ghost" id="mPrev" aria-label="上個月">‹</button><h2 id="month"></h2><button class="ghost" id="mNext" aria-label="下個月">›</button></div><div id="cal" class="cal"></div></section>
     <section><h2>本月行程</h2><div id="events"></div></section>
   </div></div>
+  <div class="view" id="v-news">
+    <div id="newsList">
+      <div class="row"><input id="nq" class="grow" placeholder="搜尋公告" aria-label="搜尋公告"><button class="ghost" id="readAll">全部標為已讀</button></div>
+      <div class="chips-bar" id="newsCats"></div>
+      <section id="newsItems"></section>
+    </div>
+    <article id="newsDetail" class="detail" hidden></article>
+  </div>
   <div class="view" id="v-honor"><div id="honorList" class="grid"></div></div>
 </main>
 <script>
@@ -48,7 +55,8 @@ const newest=(a,b)=>b.date.localeCompare(a.date);
 async function load(){
   $('#date').value=date; renderWeek(); $('#day').replaceChildren(empty('載入中…')); $('#scoreList').replaceChildren();
   const asked=date, d=await api('getData',asked); if(asked!==date)return;
-  data=d; render();
+  if(!d.news)toast('後台程式還是舊版，請更新 Code.gs 並部署新版本');
+  data={news:[],links:[],birthdays:[],fund:[],bell:[],duty:[],seats:{cols:6,cells:[]},...d}; render();
 }
 function go(d){date=d;load()}
 function renderWeek(){
@@ -57,17 +65,14 @@ function renderWeek(){
     return el('button',{type:'button',class:'daybtn'+(d===date?' on':'')+(d===today()?' now':'')+(data&&data.dates.includes(d)?' has':''),'aria-label':d,onclick:()=>go(d)},el('small',null,WEEK[dow(d)]),el('b',null,String(Number(d.slice(8)))))}));
 }
 function render(){
-  const s=data.settings; $('#school').textContent=s.school; $('#cls').textContent=s.className+' 班'; $('#badge').textContent=s.className; document.title=s.school+' '+s.className+' 班';
+  const s=data.settings; $('#school').textContent=s.school; $('#cls').textContent=s.className+' 班'; $('#badge').textContent=s.className; $('#badge').textContent=s.className; document.title=s.school+' '+s.className+' 班';
   renderWeek();
   $('#history').replaceChildren(el('option',{value:''},'往日紀錄'),...data.dates.map(d=>el('option',{value:d},d)));
 
-  $('#day').replaceChildren(...CATS.map(([k,name])=>{const list=data.day[k]||[];
-    return el('section',{class:'cat '+k},el('h2',null,el('i',null,ICON[k]),name,el('span',{class:'count'},String(list.length))),
-      list.length?el('ol',null,list.map(x=>el('li',null,el('span',{class:'no'},x.no||'•'),el('span',{class:'what'},x.text),x.period?el('span',{class:'tag'},x.period==='早'?'早自習':'第'+x.period+'節'):null))):empty('沒有項目'))}));
-
-  const ann=[...data.announcements].sort((a,b)=>(b.pinned-a.pinned)||newest(a,b));
-  fill('#ann',ann.map(a=>el('article',{class:a.pinned?'pinned':''},el('h3',null,a.title),a.text?el('p',null,a.text):null,el('small',null,(a.pinned?'置頂 · ':'')+a.date))),'目前沒有公告');
-
+  renderDay();
+  renderNews();
+  const up=data.day.updatedAt;
+  $('#updated').textContent=up?'更新日期：'+up+'　更新人員：'+data.day.updatedBy:''; $('#updated').hidden=!up;
   const wd=dow(date);
   $('#lessonTitle').textContent=(date===today()?'今天':md(date))+'的課';
   const lessons=wd>=1&&wd<=5?[...Array(8)].map((_,p)=>({p:p+1,n:(data.timetable[p]||[])[wd-1]})).filter(x=>x.n):[];
@@ -81,7 +86,7 @@ function render(){
 
   const sc=data.day.scores||[];
   fill('#scoreList',sc.length?[el('table',{class:'score'},el('tr',null,['項目',...BANDS].map(x=>el('th',null,x))),sc.map(r=>el('tr',null,el('th',null,r.name),BANDS.map((_,i)=>el('td',null,r.counts[i]||'')))))]:[],'這天沒有組距資料');
-  fill('#honorList',[...data.honor].sort(newest).map(h=>el('section',{class:'award'},el('i',null,'🏆'),el('h2',null,h.title),el('p',null,h.text||''),el('small',{class:'muted'},h.date))),'目前沒有榮譽紀錄');
+  fill('#honorList',[...data.honor].sort(newest).map(h=>el('section',{class:'award'},el('i',null,'★'),el('h2',null,h.title),el('p',null,h.text||''),el('small',{class:'muted'},h.date))),'目前沒有榮譽紀錄');
   renderCal();
 }
 const eventRow=e=>el('div',{class:'event'},el('span',{class:'when'},el('b',null,String(Number(e.date.slice(8)))),el('small',null,Number(e.date.slice(5,7))+'月')),el('span',null,e.title));
@@ -96,12 +101,61 @@ function renderCal(){
   $('#cal').replaceChildren(...cells);
   fill('#events',ev.map(eventRow),'這個月沒有行程');
 }
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+function renderDay(){
+  $('#day').replaceChildren(...CATS.map(([k,name])=>{const list=data.day[k]||[];
+    return el('section',{class:'cat '+k},el('h2',null,el('i',null,ICON[k]),name,el('span',{class:'count'},String(list.length))),
+      list.length?el('ol',null,list.map(x=>el('li',null,el('span',{class:'no'},x.no||'•'),el('span',{class:'what'},x.text),x.period?el('span',{class:'tag'},x.period==='早'?'早自習':'第'+x.period+'節'):null))):empty('沒有項目'))}));
+}
+$('#copy').onclick=async()=>{if(!data)return;
+  const text=[date+' 聯絡簿',...CATS.flatMap(([k,name])=>(data.day[k]||[]).length?['【'+name+'】',...data.day[k].map(x=>x.no+'. '+x.text+(x.period?'（'+(x.period==='早'?'早自習':'第'+x.period+'節')+'）':''))]:[])].join('\n');
+  try{await navigator.clipboard.writeText(text);toast('已複製，可以貼到 LINE')}catch(e){toast('這個瀏覽器不能自動複製')}};
+const theme=t=>document.documentElement.dataset.theme=t;
+theme(store.get('theme')||'light');
+$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';theme(t);store.set('theme',t)};
+$('#print').onclick=()=>print();
+/* ---------- 公告系統 ---------- */
+let newsCat='全部';
+const readSet=()=>new Set(store.get('read')||[]);
+const markRead=ids=>{store.set('read',[...new Set([...readSet(),...ids])].slice(-500))};
+const sortedNews=()=>[...data.news].sort((a,b)=>(b.pinned-a.pinned)||newest(a,b));
+function linkify(text){return text.split(/(https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]+)/).map((s,i)=>i%2?el('a',{href:s,target:'_blank',rel:'noopener'},s):s)}
+const newsRow=a=>el('a',{class:'newsrow'+(readSet().has(a.id)?'':' unread')+(a.pinned?' pinned':''),href:'#news/'+a.id},
+  el('span',{class:'nt'},a.pinned?'📌 ':'',a.title),el('small',null,a.date));
+function badge(){const n=data.news.filter(a=>!readSet().has(a.id)).length;$('#unread').textContent=n;$('#unread').hidden=!n}
+function renderNews(){
+  if(!data)return;
+  fill('#ann',sortedNews().slice(0,6).map(newsRow),'目前沒有公告');
+  const q=$('#nq').value.trim().toLowerCase();
+  $('#newsCats').replaceChildren(...['全部',...new Set(data.news.map(a=>a.cat))].map(c=>el('button',{type:'button',class:'chipbtn'+(c===newsCat?' on':''),onclick:()=>{newsCat=c;renderNews()}},c)));
+  fill('#newsItems',sortedNews().filter(a=>(newsCat==='全部'||a.cat===newsCat)&&(a.title+a.text).toLowerCase().includes(q)).map(a=>{const row=newsRow(a);row.prepend(el('span',{class:'cattag'},a.cat));return row}),'沒有符合的公告');
+  const id=location.hash.startsWith('#news/')?location.hash.slice(6):'';
+  $('#newsList').hidden=!!id; $('#newsDetail').hidden=!id;
+  if(id){
+    const list=sortedNews(),i=list.findIndex(a=>a.id===id),a=list[i];
+    if(!a){$('#newsDetail').replaceChildren(el('a',{href:'#news'},'‹ 回公告列表'),empty('找不到這則公告，可能已被刪除'))}
+    else{
+      markRead([id]);
+      $('#newsDetail').replaceChildren(...[el('a',{href:'#news'},'‹ 回公告列表'),
+        el('p',null,el('span',{class:'cattag'},a.cat),el('small',{class:'muted'},' '+a.date+(a.pinned?'　置頂':''))),el('h2',null,a.title),
+        el('div',{class:'body'},linkify(a.text)),
+        /^https:\/\//.test(a.link)?el('p',null,el('a',{class:'btnlink',href:a.link,target:'_blank',rel:'noopener'},'開啟附件連結 ↗')):null,
+        el('div',{class:'row'},el('button',{type:'button',class:'ghost',onclick:async()=>{try{await navigator.clipboard.writeText(location.href);toast('已複製這則公告的網址')}catch(e){toast('無法自動複製，請複製網址列')}}},'🔗 複製網址'),
+          i>0?el('a',{href:'#news/'+list[i-1].id},'‹ 上一則'):null,i<list.length-1?el('a',{href:'#news/'+list[i+1].id},'下一則 ›'):null)].filter(Boolean));
+    }
+  }
+  badge();
+}
+$('#nq').oninput=renderNews;
+$('#readAll').onclick=()=>{if(data){markRead(data.news.map(a=>a.id));renderNews()}};
 function route(){
   const links=[...document.querySelectorAll('.tabs a')];
-  const cur=links.find(a=>a.hash===location.hash)||links[0];
+  const key=location.hash.split('/')[0];
+  const cur=links.find(a=>a.hash===key)||links[0];
   links.forEach(a=>a.classList.toggle('on',a===cur));
   document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='v-'+cur.hash.slice(1));
-  $('#pageTitle').textContent=cur.lastChild.textContent; scrollTo(0,0);
+  $('#pageTitle').textContent=cur.querySelector('.label').textContent; scrollTo(0,0);
+  renderNews();
 }
 const shiftM=n=>{const [y,m]=month.split('-').map(Number);month=new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7);if(data)renderCal()};
 $('#prev').onclick=()=>go(addDays(date,-7));$('#next').onclick=()=>go(addDays(date,7));$('#now').onclick=()=>go(today());
