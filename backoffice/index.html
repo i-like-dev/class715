@@ -3,90 +3,155 @@
 <div id="msg" role="status"></div>
 <script src="../config.js"></script>
 <script src="../common.js"></script>
-<header><h1>管理後台</h1><div class="row"><a id="homeLink" href="../">回班級首頁</a><button id="out" hidden>登出</button></div></header>
+<header><h1>管理後台</h1><div class="row"><span id="who" class="tag"></span><a href="../">回班級首頁</a><button id="out" hidden>登出</button></div></header>
 <main><div id="app">載入中…</div></main>
 <script>
-let token='', data, date=today(), tab='day';
+let token='', role='', data, date=today(), tab='day', dirty=false, hasOwner=true;
+const ROLE={it:'資訊股長',teacher:'班導',secretary:'秘書'};
+const TABS=[['day','📒 聯絡簿',['it','teacher','secretary']],['announcements','📣 公告',['it','teacher']],['honor','🏆 榮譽榜',['it','teacher']],['calendar','📅 行事曆',['it','teacher']],['timetable','🕘 課表',['it','teacher']],['users','👥 帳號權限',['it']],['settings','🏫 班級設定',['it']],['me','🔑 我的密碼',['it','teacher','secretary']]];
 const input=(value,attrs)=>{const n=el('input',attrs||{});n.value=value||'';return n};
 const btn=(text,fn,cls)=>el('button',{type:'button',class:cls||'',onclick:fn},text);
-async function busy(e,fn){const b=e.target;b.disabled=true;try{await fn()}catch(x){if(/過期/.test(x.message)){token='';showLogin(false)}}finally{b.disabled=false}}
+// 中文輸入法選字時的 Enter 不算
+function onEnter(node,fn){node.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();fn(e)}})}
+const periods=()=>el('select',{class:'period','aria-label':'考試節次'},['','早','1','2','3','4','5','6','7','8'].map(v=>el('option',{value:v},v===''?'節次（選填）':v==='早'?'早自習':'第'+v+'節')));
+async function run(fn){try{await fn()}catch(x){if(/過期/.test(x.message)){token='';login()}}}
+const saveBtn=fn=>el('button',{type:'button',class:'save',onclick:async e=>{const b=e.target;b.disabled=true;await run(async()=>{await fn();dirty=false;toast('已儲存')});b.disabled=false}},'儲存');
+addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});
+const leave=()=>!dirty||confirm('有尚未儲存的修改，確定要離開嗎？')&&!(dirty=false);
 
-async function showLogin(first){
-  $('#out').hidden=true;
-  const email=input('',{type:'email',placeholder:'帳號',autocomplete:'username',class:'grow'});
-  const pw=input('',{type:'password',placeholder:first?'設定密碼（至少 8 字元）':'密碼',class:'grow'});
-  const pw2=first?input('',{type:'password',placeholder:'再輸入一次密碼',class:'grow'}):null;
-  const go=el('button',{type:'submit'},first?'設定密碼並登入':'登入');
-  const form=el('form',{onsubmit:async ev=>{ev.preventDefault();if(first&&pw.value!==pw2.value)return toast('兩次密碼不一樣');go.disabled=true;
-    try{token=await api(first?'setupPassword':'login',email.value,pw.value);await open_()}catch(e){go.disabled=false}}},
-    el('div',{class:'row'},email),el('div',{class:'row'},pw),first?el('div',{class:'row'},pw2):null,go);
-  $('#app').replaceChildren(el('section',null,el('h2',null,first?'第一次登入：設定密碼':'登入'),first?el('p',{class:'muted'},'請設定本網站專用的新密碼，不要使用學校信箱的密碼。'):null,form));
+function login(mode){
+  $('#out').hidden=true;$('#who').textContent='';dirty=false;
+  mode=mode||(hasOwner?'login':'setup');
+  const acc=input('',{placeholder:'帳號',autocomplete:'username',class:'grow'});
+  const code=mode==='activate'?input('',{placeholder:'啟用碼',class:'grow',autocomplete:'off'}):null;
+  const pw=input('',{type:'password',placeholder:mode==='login'?'密碼':'設定新密碼（至少 8 字元）',class:'grow'});
+  const pw2=mode==='login'?null:input('',{type:'password',placeholder:'再輸入一次新密碼',class:'grow'});
+  const go=el('button',{type:'submit'},mode==='login'?'登入':'設定密碼並登入');
+  const form=el('form',{onsubmit:async ev=>{ev.preventDefault();if(pw2&&pw.value!==pw2.value)return toast('兩次密碼不一樣');go.disabled=true;
+    try{const s=mode==='login'?await api('login',acc.value,pw.value):mode==='setup'?await api('setupPassword',acc.value,pw.value):await api('activate',acc.value,code.value,pw.value);
+      token=s.token;role=s.role;hasOwner=true;tab='day';$('#who').textContent=s.name===ROLE[s.role]?s.name:s.name+'（'+ROLE[s.role]+'）';data=await api('getData',date);$('#out').hidden=false;draw()}catch(e){go.disabled=false}}},
+    el('div',{class:'row'},acc),code?el('div',{class:'row'},code):null,el('div',{class:'row'},pw),pw2?el('div',{class:'row'},pw2):null,go);
+  $('#app').replaceChildren(el('section',{class:'loginbox'},el('h2',null,{login:'登入',setup:'第一次登入：主帳號設定密碼',activate:'第一次登入：輸入啟用碼'}[mode]),form,
+    mode==='setup'?null:el('p',null,btn(mode==='login'?'第一次登入？我有啟用碼':'回到登入',()=>login(mode==='login'?'activate':'login'),'ghost'))));
 }
-async function open_(){data=await api('getData',date);$('#out').hidden=false;draw()}
-$('#out').onclick=async()=>{await api('logout',token);token='';showLogin(false)};
+$('#out').onclick=async()=>{if(!leave())return;await run(()=>api('logout',token));token='';login()};
 
 function draw(){
-  const tabs=[['day','聯絡簿與組距'],['announcements','公告'],['honor','榮譽榜'],['calendar','行事曆'],['timetable','課表'],['settings','班級與密碼']];
-  const body=el('div');
-  $('#app').replaceChildren(el('nav',null,tabs.map(([k,n])=>btn(n,()=>{tab=k;draw()},tab===k?'on':''))),body);
-  if(tab==='day')dayEditor(body);else if(tab==='timetable')ttEditor(body);else if(tab==='settings')settingsEditor(body);else listEditor(body,tab);
+  const mine=TABS.filter(t=>t[2].includes(role));
+  const body=el('div');body.addEventListener('input',()=>{if(!['users','me'].includes(tab)&&role!=='secretary')dirty=true});
+  $('#app').replaceChildren(el('nav',null,mine.map(([k,n])=>btn(n,()=>{if(!leave())return;tab=k;draw()},tab===k?'on':''))),body);
+  ({day:role==='secretary'?quickAdd:dayEditor,announcements:newsEditor,timetable:ttEditor,users:userEditor,settings:settingsEditor,me:meEditor}[tab]||listEditor)(body,tab);
 }
-const saveBtn=(fn)=>el('button',{type:'button',onclick:e=>busy(e,async()=>{await fn();toast('已儲存')})},'儲存');
-
+function datePicker(){
+  const pick=input(date,{type:'date','aria-label':'日期'});
+  pick.onchange=async()=>{if(!pick.value)return;if(!leave()){pick.value=date;return}date=pick.value;await run(async()=>{data=await api('getData',date);draw()})};
+  return el('section',null,el('div',{class:'row'},'日期',pick,el('span',{class:'muted'},'輸入內容後按 Enter 就能新增下一項')));
+}
+function quickAdd(body){
+  body.append(datePicker());
+  CATS.forEach(([key,name])=>{
+    const list=el('ul',{class:'items'});
+    const show=()=>list.replaceChildren(...(data.day[key]||[]).map(x=>el('li',null,x.no+'. '+x.text+(x.period?'（'+(x.period==='早'?'早自習':'第'+x.period+'節')+'）':''))));
+    const text=input('',{class:'grow',placeholder:'新增'+name+'，按 Enter'}),period=key==='tests'?periods():null;
+    let busy=false;
+    const add=async()=>{if(busy||!text.value.trim())return;busy=true;const value=text.value,day=date;
+      await run(async()=>{const r=await api('addItem',token,day,key,{text:value,period:period?period.value:''});if(day===date){data.day=r;show()}text.value='';if(period)period.value='';toast('已新增')});busy=false;text.focus()};
+    onEnter(text,add);show();
+    body.append(el('section',null,el('h2',null,name),list,el('div',{class:'row'},text,period,btn('新增',add))));
+  });
+}
 function dayEditor(body){
-  const rows={}, pick=input(date,{type:'date'});
-  pick.onchange=async()=>{if(!pick.value)return;date=pick.value;data=await api('getData',date);draw()};
-  body.append(el('section',null,el('div',{class:'row'},'日期',pick,el('span',{class:'muted'},'可選往日來修改'))));
+  const rows={};body.append(datePicker());
   CATS.forEach(([key,name])=>{
     const list=el('div');rows[key]=list;
-    const add=x=>{
+    const add=(x,focus)=>{
       const nums=[...list.querySelectorAll('.no')].map(n=>parseInt(n.value)||0);
-      const no=input(x?x.no:String(Math.max(0,...nums)+1),{class:'no',style:'width:60px','aria-label':'編號'});
+      const no=input(x?x.no:String(Math.max(0,...nums)+1),{class:'no-in no',style:'width:60px','aria-label':'編號'});
       const text=input(x&&x.text,{class:'grow text',placeholder:name+'內容'});
-      let period=null;
-      if(key==='tests'){period=el('select',{class:'period','aria-label':'考試節次'},['','早','1','2','3','4','5','6','7','8'].map(v=>el('option',{value:v},v===''?'節次（選填）':v==='早'?'早自習':'第'+v+'節')));period.value=x&&x.period||''}
-      const row=el('div',{class:'row item'},no,text,period,btn('刪除',()=>row.remove(),'del'));list.append(row);
+      const period=key==='tests'?periods():null;if(period)period.value=x&&x.period||'';
+      const row=el('div',{class:'row item'},no,text,period,btn('刪除',()=>{row.remove();dirty=true},'del'));list.append(row);
+      onEnter(text,()=>{if(!text.value.trim())return;const next=row.nextElementSibling;if(next)next.querySelector('.text').focus();else add(null,true)});
+      if(focus){text.focus();dirty=true}
     };
-    (data.day[key]||[]).forEach(add);
-    body.append(el('section',null,el('h2',null,name),list,btn('＋ 新增',()=>add(),'ghost')));
+    (data.day[key]||[]).forEach(x=>add(x));
+    if(!list.children.length)add();
+    body.append(el('section',null,el('h2',null,name),list,btn('＋ 新增',()=>add(null,true),'ghost')));
   });
   const tbody=el('tbody');
-  const addScore=r=>{const tr=el('tr',null,el('td',null,input(r&&r.name,{style:'min-width:110px','aria-label':'項目'})),BANDS.map((b,i)=>el('td',null,input(r&&r.counts[i],{inputmode:'numeric','aria-label':b}))));tr.append(el('td',null,btn('刪',()=>tr.remove(),'del')));tbody.append(tr)};
-  (data.day.scores||[]).forEach(addScore);
-  body.append(el('section',null,el('h2',null,'成績組距（填人數）'),el('div',{class:'scroll'},el('table',null,el('thead',null,el('tr',null,['項目',...BANDS,''].map(h=>el('th',null,h)))),tbody)),btn('＋ 新增項目',()=>addScore(),'ghost')));
+  const addScore=(r,focus)=>{const cells=[input(r&&r.name,{style:'min-width:110px','aria-label':'項目'}),...BANDS.map((b,i)=>input(r&&r.counts[i],{inputmode:'numeric','aria-label':b}))];
+    const tr=el('tr',null,cells.map(c=>el('td',null,c)));tr.append(el('td',null,btn('刪',()=>{tr.remove();dirty=true},'del')));tbody.append(tr);
+    cells.forEach((c,i)=>onEnter(c,()=>{if(i<cells.length-1)cells[i+1].focus();else addScore(null,true)}));if(focus)cells[0].focus()};
+  (data.day.scores||[]).forEach(r=>addScore(r));
+  body.append(el('section',null,el('h2',null,'成績組距（填人數，Enter 跳下一格）'),el('div',{class:'scroll'},el('table',null,el('thead',null,el('tr',null,['項目',...BANDS,''].map(h=>el('th',null,h)))),tbody)),btn('＋ 新增項目',()=>addScore(null,true),'ghost')));
   body.append(saveBtn(async()=>{
-    const day={};
+    const day={rev:data.day.rev||0};
     CATS.forEach(([key])=>day[key]=[...rows[key].children].map(r=>({no:r.querySelector('.no').value.trim(),text:r.querySelector('.text').value.trim(),period:r.querySelector('.period')?.value||''})).filter(x=>x.text));
     day.scores=[...tbody.children].map(tr=>{const v=[...tr.querySelectorAll('input')].map(i=>i.value.trim());return{name:v[0],counts:v.slice(1)}}).filter(x=>x.name);
-    await api('saveDay',token,date,day);data.day=day;
+    data.day=await api('saveDay',token,date,day);
   }));
 }
+async function newsEditor(body){
+  const CAT=['班務','課業','活動','繳費','榮譽','其他'];let editing='';
+  const d=input(today(),{type:'date'}),cat=el('select',{'aria-label':'分類'},CAT.map(c=>el('option',{value:c},c))),
+    title=input('',{class:'grow',placeholder:'標題',maxlength:'80'}),text=el('textarea',{rows:'6',style:'width:100%',placeholder:'內容（網址會自動變成連結）',maxlength:'3000'}),
+    link=input('',{type:'url',class:'grow',placeholder:'附件或相關連結 https://（選填）'}),pin=el('input',{type:'checkbox'}),head=el('h2',null,'發布新公告'),list=el('div');
+  const reset=()=>{editing='';d.value=today();title.value=text.value=link.value='';pin.checked=false;head.textContent='發布新公告';dirty=false};
+  const edit=a=>{if(!leave())return;editing=a.id;d.value=a.date;cat.value=a.cat;title.value=a.title;text.value=a.text;link.value=a.link;pin.checked=a.pinned;head.textContent='修改公告';scrollTo(0,0);title.focus()};
+  const show=v=>list.replaceChildren(...(v.length?[...v].sort((a,b)=>b.date.localeCompare(a.date)).map(a=>el('div',{class:'row entry'},el('span',{class:'grow'},a.date+'　['+a.cat+'] '+(a.pinned?'📌 ':'')+a.title+(a.date>today()?'（尚未公開）':'')),
+    btn('修改',()=>edit(a),'ghost'),btn('刪除',()=>{if(confirm('刪除「'+a.title+'」？'))run(async()=>{show(await api('removeNews',token,a.id));if(editing===a.id)reset()})},'del'))):[el('p',{class:'muted'},'還沒有公告。')]));
+  onEnter(title,()=>text.focus());
+  const save=saveBtn(async()=>{if(!title.value.trim()){toast('請輸入標題');throw new Error('title')}
+    show(await api('saveNews',token,{id:editing,date:d.value||today(),cat:cat.value,title:title.value,text:text.value,link:link.value,pinned:pin.checked}));reset()});
+  save.textContent='發布／儲存';save.classList.remove('save');
+  body.append(el('section',null,head,el('div',{class:'row'},d,cat,el('label',null,pin,' 置頂')),el('div',{class:'row'},title),text,el('div',{class:'row'},link),
+    el('p',{class:'muted'},'日期選未來的某一天，公告到那天才會顯示。'),el('div',{class:'row'},save,btn('清空／寫新的',()=>{if(leave())reset()},'ghost'))),el('section',null,el('h2',null,'所有公告'),list));
+  run(async()=>show(await api('listNews',token)));
+}
 function listEditor(body,key){
-  const name={announcements:'公告',honor:'榮譽榜',calendar:'行事曆'}[key], list=el('div');
+  const name={announcements:'公告',honor:'榮譽榜',calendar:'行事曆'}[key],list=el('div');
   const add=(x,top)=>{
     const d=input(x?x.date:today(),{type:'date',class:'d'});
-    const t=input(x&&x.title,{class:'grow t',placeholder:key==='honor'?'獎項，例如：整潔比賽第一名':'標題'});
+    const t=input(x&&x.title,{class:'grow t',placeholder:(key==='honor'?'獎項':'標題')+'，按 Enter 新增下一項'});
     const txt=key==='calendar'?null:el('textarea',{class:'x',style:'width:100%',rows:'2',placeholder:key==='honor'?'得獎者或說明':'內容'});
     if(txt)txt.value=x&&x.text||'';
     let pin=null;if(key==='announcements'){pin=el('input',{type:'checkbox',class:'p'});pin.checked=!!(x&&x.pinned)}
-    const box=el('div',{style:'border-bottom:1px solid var(--line);padding:8px 0'},el('div',{class:'row'},d,t,pin?el('label',null,pin,' 置頂'):null,btn('刪除',()=>box.remove(),'del')),txt);
-    top?list.prepend(box):list.append(box);
+    const box=el('div',{class:'entry'},el('div',{class:'row'},d,t,pin?el('label',null,pin,' 置頂'):null,btn('刪除',()=>{box.remove();dirty=true},'del')),txt);
+    onEnter(t,()=>{if(t.value.trim())add(null,true)});
+    if(top){list.prepend(box);t.focus();dirty=true}else list.append(box);
   };
   data[key].forEach(x=>add(x));
-  body.append(el('section',null,el('h2',null,name),btn('＋ 新增',()=>add(null,true),'ghost'),list,el('p',{class:'muted'},'新增或刪除後要按「儲存」才會生效。'),saveBtn(async()=>{
+  body.append(el('section',null,el('h2',null,name),btn('＋ 新增',()=>add(null,true),'ghost'),list,el('p',{class:'muted'},'改完要按「儲存」才會生效。'),saveBtn(async()=>{
     const v=[...list.children].map(b=>({date:b.querySelector('.d').value||today(),title:b.querySelector('.t').value.trim(),text:b.querySelector('.x')?.value.trim()||'',pinned:!!b.querySelector('.p')?.checked})).filter(x=>x.title);
     await api('saveSection',token,key,v);data[key]=v;
   })));
 }
 function ttEditor(body){
   const grid=[...Array(8)].map((_,p)=>[0,1,2,3,4].map(d=>input((data.timetable[p]||[])[d],{'aria-label':'星期'+WEEK[d+1]+'第'+(p+1)+'節'})));
-  body.append(el('section',null,el('h2',null,'課表'),el('div',{class:'scroll'},el('table',null,el('tr',null,el('th',null,'節次'),[1,2,3,4,5].map(d=>el('th',null,'星期'+WEEK[d]))),grid.map((r,p)=>el('tr',null,el('th',null,String(p+1)),r.map(i=>el('td',null,i)))))),el('p'),saveBtn(async()=>{const v=grid.map(r=>r.map(i=>i.value.trim()));await api('saveSection',token,'timetable',v);data.timetable=v})));
+  grid.forEach((r,p)=>r.forEach((c,d)=>onEnter(c,()=>(grid[p+1]?grid[p+1][d]:grid[0][(d+1)%5]).focus())));
+  body.append(el('section',null,el('h2',null,'課表（Enter 跳到下一節）'),el('div',{class:'scroll'},el('table',null,el('tr',null,el('th',null,'節'),[1,2,3,4,5].map(d=>el('th',null,'週'+WEEK[d]))),grid.map((r,p)=>el('tr',null,el('th',null,String(p+1)),r.map(i=>el('td',null,i)))))),el('p'),saveBtn(async()=>{const v=grid.map(r=>r.map(i=>i.value.trim()));await api('saveSection',token,'timetable',v);data.timetable=v})));
+}
+async function userEditor(body){
+  const list=el('div'),codeBox=el('div');
+  const showCode=(a,c)=>codeBox.replaceChildren(el('div',{class:'code'},'帳號 '+a+' 的啟用碼：',el('b',null,c),el('p',null,'只會顯示這一次，請私下交給本人。')));
+  const refresh=()=>run(async()=>{const us=await api('listUsers',token);
+    list.replaceChildren(...(us.length?us.map(u=>el('div',{class:'row entry'},el('span',{class:'grow'},u.name+'｜'+u.account+'｜'+ROLE[u.role]+(u.active?'':'（未啟用）')),
+      btn('重設密碼',()=>{if(confirm('重設 '+u.account+' 的密碼？'))run(async()=>{showCode(u.account,await api('resetUser',token,u.account));refresh()})},'ghost'),
+      btn('刪除',()=>{if(confirm('刪除帳號 '+u.account+'？'))run(async()=>{await api('removeUser',token,u.account);refresh()})},'del'))):[el('p',{class:'muted'},'目前只有主帳號。')]))});
+  const acc=input('',{class:'grow',placeholder:'帳號（自訂，例如 secretary715）'}),nm=input('',{placeholder:'顯示名稱'}),rl=el('select',null,Object.entries(ROLE).map(([k,v])=>el('option',{value:k},v)));
+  rl.value='secretary';
+  const add=()=>run(async()=>{if(!acc.value.trim())return;const code=await api('addUser',token,acc.value,nm.value,rl.value);showCode(acc.value.trim().toLowerCase(),code);acc.value=nm.value='';refresh()});
+  onEnter(acc,add);onEnter(nm,add);
+  body.append(el('section',null,el('h2',null,'新增帳號'),el('div',{class:'row'},acc,nm,rl,btn('新增',add)),codeBox),el('section',null,el('h2',null,'現有帳號'),list),
+    el('section',null,el('h2',null,'權限說明'),el('ul',{class:'items'},['秘書：只能新增聯絡簿項目（不能改、不能刪）','班導：聯絡簿、組距、公告、意見箱等（帳號權限和班級設定以外的全部）','資訊股長：全部，包含帳號權限與班級設定'].map(t=>el('li',null,t)))));
+  refresh();
 }
 function settingsEditor(body){
   const school=input(data.settings.school),cls=input(data.settings.className);
   body.append(el('section',null,el('h2',null,'班級設定'),el('div',{class:'row'},'學校',school),el('div',{class:'row'},'班級',cls),saveBtn(async()=>{const v={school:school.value.trim(),className:cls.value.trim()};await api('saveSection',token,'settings',v);data.settings=v})));
-  const a=input('',{type:'password',placeholder:'目前密碼'}),b=input('',{type:'password',placeholder:'新密碼（至少 8 字元）'});
-  body.append(el('section',null,el('h2',null,'變更密碼'),el('div',{class:'row'},a,b),saveBtn(async()=>{await api('changePassword',token,a.value,b.value);a.value=b.value=''})));
 }
-api('hasPassword').then(h=>showLogin(!h));
+function meEditor(body){
+  const a=input('',{type:'password',placeholder:'目前密碼'}),b=input('',{type:'password',placeholder:'新密碼（至少 8 字元）'});
+  body.append(el('section',null,el('h2',null,'變更密碼'),el('div',{class:'row'},a,b),saveBtn(async()=>{const s=await api('changePassword',token,a.value,b.value);token=s.token;a.value=b.value=''})));
+}
+run(async()=>{hasOwner=await api('hasPassword');login()});
 </script></body></html>
