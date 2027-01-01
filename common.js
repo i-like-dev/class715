@@ -14,3 +14,6 @@ async function api(fn,...args){
     return out.data;
   }catch(e){toast(e.message==='Failed to fetch'?'連不到資料庫，請檢查網址與部署權限':e.message);throw e}
 }
+
+// 預設節次時間，可在後台修改
+const BELL=['08:15-09:05','09:15-10:00','10:10-11:55','11:05-11:50','13:05-13:50','14:00-14:45','14:55-15:40','16:00-16:45'];
